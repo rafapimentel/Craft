@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pong</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            font-family: 'Courier New', monospace;
+            color: #fff;
+            overflow: hidden;
+        }
+
+        #scoreboard {
+            display: flex;
+            justify-content: center;
+            gap: 80px;
+            margin-bottom: 16px;
+            font-size: 48px;
+            font-weight: bold;
+            user-select: none;
+        }
+
+        canvas {
+            border: 2px solid #fff;
+            display: block;
+        }
+
+        #message {
+            margin-top: 16px;
+            font-size: 18px;
+            height: 24px;
+            user-select: none;
+        }
+
+        #controls {
+            margin-top: 24px;
+            font-size: 14px;
+            color: #888;
+            text-align: center;
+            line-height: 1.8;
+            user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="scoreboard">
+        <span id="score-left">0</span>
+        <span id="score-right">0</span>
+    </div>
+    <canvas id="game"></canvas>
+    <div id="message">Pressione ESPAÇO para começar</div>
+    <div id="controls">
+        Jogador 1: W / S &nbsp;&nbsp;|&nbsp;&nbsp; Jogador 2: ↑ / ↓<br>
+        Pressione 1 para 1 jogador &nbsp;|&nbsp; 2 para 2 jogadores
+    </div>
+
+    <script>
+    (() => {
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const scoreLeftEl = document.getElementById('score-left');
+        const scoreRightEl = document.getElementById('score-right');
+        const messageEl = document.getElementById('message');
+
+        const WIDTH = 800;
+        const HEIGHT = 500;
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+
+        const PADDLE_WIDTH = 12;
+        const PADDLE_HEIGHT = 80;
+        const PADDLE_MARGIN = 20;
+        const BALL_SIZE = 10;
+        const PADDLE_SPEED = 6;
+        const BALL_SPEED_INITIAL = 5;
+        const BALL_SPEED_INCREMENT = 0.5;
+        const BALL_MAX_SPEED = 12;
+        const WIN_SCORE = 7;
+
+        let state = 'waiting'; // waiting, playing, scored, gameover
+        let mode = 1; // 1 = vs CPU, 2 = vs player
+
+        const keys = {};
+
+        const paddle1 = {
+            x: PADDLE_MARGIN,
+            y: HEIGHT / 2 - PADDLE_HEIGHT / 2,
+            w: PADDLE_WIDTH,
+            h: PADDLE_HEIGHT,
+            dy: 0
+        };
+
+        const paddle2 = {
+            x: WIDTH - PADDLE_MARGIN - PADDLE_WIDTH,
+            y: HEIGHT / 2 - PADDLE_HEIGHT / 2,
+            w: PADDLE_WIDTH,
+            h: PADDLE_HEIGHT,
+            dy: 0
+        };
+
+        const ball = {
+            x: WIDTH / 2,
+            y: HEIGHT / 2,
+            size: BALL_SIZE,
+            dx: 0,
+            dy: 0,
+            speed: BALL_SPEED_INITIAL
+        };
+
+        let score1 = 0;
+        let score2 = 0;
+        let rallyHits = 0;
+
+        function resetBall(direction) {
+            ball.x = WIDTH / 2;
+            ball.y = HEIGHT / 2;
+            ball.speed = BALL_SPEED_INITIAL;
+            const angle = (Math.random() * Math.PI / 3) - Math.PI / 6;
+            ball.dx = Math.cos(angle) * ball.speed * direction;
+            ball.dy = Math.sin(angle) * ball.speed;
+            rallyHits = 0;
+        }
+
+        function resetGame() {
+            score1 = 0;
+            score2 = 0;
+            scoreLeftEl.textContent = '0';
+            scoreRightEl.textContent = '0';
+            paddle1.y = HEIGHT / 2 - PADDLE_HEIGHT / 2;
+            paddle2.y = HEIGHT / 2 - PADDLE_HEIGHT / 2;
+            resetBall(Math.random() < 0.5 ? 1 : -1);
+        }
+
+        function startGame() {
+            resetGame();
+            state = 'playing';
+            messageEl.textContent = '';
+        }
+
+        // CPU AI
+        function updateCPU() {
+            if (mode !== 1) return;
+
+            const targetY = ball.y - paddle2.h / 2;
+            const center = paddle2.y + paddle2.h / 2;
+            const diff = ball.y - center;
+
+            // Only react when ball is moving towards CPU
+            if (ball.dx > 0) {
+                const cpuSpeed = PADDLE_SPEED * 0.75;
+                if (Math.abs(diff) > 10) {
+                    paddle2.y += diff > 0 ? cpuSpeed : -cpuSpeed;
+                }
+            }
+
+            // Clamp
+            paddle2.y = Math.max(0, Math.min(HEIGHT - paddle2.h, paddle2.y));
+        }
+
+        function updatePaddles() {
+            // Player 1 (W/S)
+            paddle1.dy = 0;
+            if (keys['w'] || keys['W']) paddle1.dy = -PADDLE_SPEED;
+            if (keys['s'] || keys['S']) paddle1.dy = PADDLE_SPEED;
+            paddle1.y += paddle1.dy;
+            paddle1.y = Math.max(0, Math.min(HEIGHT - paddle1.h, paddle1.y));
+
+            // Player 2 (arrows) or CPU
+            if (mode === 2) {
+                paddle2.dy = 0;
+                if (keys['ArrowUp']) paddle2.dy = -PADDLE_SPEED;
+                if (keys['ArrowDown']) paddle2.dy = PADDLE_SPEED;
+                paddle2.y += paddle2.dy;
+                paddle2.y = Math.max(0, Math.min(HEIGHT - paddle2.h, paddle2.y));
+            } else {
+                updateCPU();
+            }
+        }
+
+        function checkPaddleCollision(paddle) {
+            if (
+                ball.x - ball.size / 2 < paddle.x + paddle.w &&
+                ball.x + ball.size / 2 > paddle.x &&
+                ball.y - ball.size / 2 < paddle.y + paddle.h &&
+                ball.y + ball.size / 2 > paddle.y
+            ) {
+                // Calculate hit position relative to paddle center (-1 to 1)
+                const hitPos = ((ball.y - paddle.y) / paddle.h) * 2 - 1;
+                const maxAngle = Math.PI / 3; // 60 degrees
+                const angle = hitPos * maxAngle;
+
+                const direction = paddle === paddle1 ? 1 : -1;
+
+                rallyHits++;
+                ball.speed = Math.min(
+                    BALL_SPEED_INITIAL + rallyHits * BALL_SPEED_INCREMENT,
+                    BALL_MAX_SPEED
+                );
+
+                ball.dx = Math.cos(angle) * ball.speed * direction;
+                ball.dy = Math.sin(angle) * ball.speed;
+
+                // Prevent ball from getting stuck inside paddle
+                if (direction === 1) {
+                    ball.x = paddle.x + paddle.w + ball.size / 2;
+                } else {
+                    ball.x = paddle.x - ball.size / 2;
+                }
+
+                return true;
+            }
+            return false;
+        }
+
+        function updateBall() {
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+
+            // Top/bottom walls
+            if (ball.y - ball.size / 2 <= 0) {
+                ball.y = ball.size / 2;
+                ball.dy = Math.abs(ball.dy);
+            }
+            if (ball.y + ball.size / 2 >= HEIGHT) {
+                ball.y = HEIGHT - ball.size / 2;
+                ball.dy = -Math.abs(ball.dy);
+            }
+
+            // Paddle collisions
+            checkPaddleCollision(paddle1);
+            checkPaddleCollision(paddle2);
+
+            // Scoring
+            if (ball.x < 0) {
+                score2++;
+                scoreRightEl.textContent = score2;
+                if (score2 >= WIN_SCORE) {
+                    state = 'gameover';
+                    const winner = mode === 1 ? 'CPU' : 'Jogador 2';
+                    messageEl.textContent = `${winner} venceu! ESPAÇO para reiniciar`;
+                } else {
+                    state = 'scored';
+                    messageEl.textContent = '';
+                    setTimeout(() => {
+                        if (state === 'scored') {
+                            resetBall(-1);
+                            state = 'playing';
+                        }
+                    }, 500);
+                }
+            }
+
+            if (ball.x > WIDTH) {
+                score1++;
+                scoreLeftEl.textContent = score1;
+                if (score1 >= WIN_SCORE) {
+                    state = 'gameover';
+                    const winner = mode === 1 ? 'Você venceu!' : 'Jogador 1 venceu!';
+                    messageEl.textContent = `${winner} ESPAÇO para reiniciar`;
+                } else {
+                    state = 'scored';
+                    messageEl.textContent = '';
+                    setTimeout(() => {
+                        if (state === 'scored') {
+                            resetBall(1);
+                            state = 'playing';
+                        }
+                    }, 500);
+                }
+            }
+        }
+
+        function drawDashedLine() {
+            ctx.setLineDash([10, 10]);
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(WIDTH / 2, 0);
+            ctx.lineTo(WIDTH / 2, HEIGHT);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        function drawPaddle(paddle) {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(paddle.x, paddle.y, paddle.w, paddle.h);
+        }
+
+        function drawBall() {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(
+                ball.x - ball.size / 2,
+                ball.y - ball.size / 2,
+                ball.size,
+                ball.size
+            );
+        }
+
+        function draw() {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+            drawDashedLine();
+            drawPaddle(paddle1);
+            drawPaddle(paddle2);
+
+            if (state === 'playing' || state === 'waiting' || state === 'gameover') {
+                drawBall();
+            }
+        }
+
+        function gameLoop() {
+            if (state === 'playing') {
+                updatePaddles();
+                updateBall();
+            } else if (state === 'waiting' || state === 'gameover') {
+                // Still allow paddle movement while waiting
+                updatePaddles();
+            }
+
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Input handling
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+
+            if (e.key === ' ') {
+                e.preventDefault();
+                if (state === 'waiting' || state === 'gameover') {
+                    startGame();
+                }
+            }
+
+            if (e.key === '1' && (state === 'waiting' || state === 'gameover')) {
+                mode = 1;
+                messageEl.textContent = 'Modo: 1 Jogador (vs CPU) — ESPAÇO para começar';
+            }
+
+            if (e.key === '2' && (state === 'waiting' || state === 'gameover')) {
+                mode = 2;
+                messageEl.textContent = 'Modo: 2 Jogadores — ESPAÇO para começar';
+            }
+
+            // Prevent arrow keys from scrolling
+            if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        // Initialize
+        resetBall(1);
+        ball.dx = 0;
+        ball.dy = 0;
+        gameLoop();
+    })();
+    </script>
+</body>
+</html>
